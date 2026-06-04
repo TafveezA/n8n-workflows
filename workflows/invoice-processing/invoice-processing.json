@@ -1,0 +1,435 @@
+{
+  "name": "AI-OCR Invoice Extraction & Approval Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "emailSearch": "SUBJECT \"invoice\" UNSEEN",
+        "downloadAttachments": true,
+        "options": {
+          "dataProperty": "attachment_data"
+        }
+      },
+      "id": "i1-email-trigger",
+      "name": "Email Invoice Watcher",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 1,
+      "position": [
+        150,
+        300
+      ],
+      "credentials": {
+        "imap": {
+          "id": "imap-creds-placeholder",
+          "name": "{{EMAIL_PASSWORD}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"model\": \"gpt-4o\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"You are an AI-OCR parser. Extract the following fields from the invoice image/PDF: vendor_name, invoice_number, date, total_amount, line_items. Respond with pure JSON structure matching this request.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": [\n        { \"type\": \"text\", \"text\": \"Parse this invoice file please.\" },\n        { \"type\": \"image_url\", \"image_url\": { \"url\": \"data:image/jpeg;base64,{{ $binary.attachment_data.data }}\" } }\n      ]\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "i2-vision-ocr",
+      "name": "OpenAI Vision AI-OCR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        380,
+        300
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-creds-placeholder",
+          "name": "{{OPENAI_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "vendor",
+              "value": "={{ JSON.parse($json.choices[0].message.content).vendor_name }}"
+            },
+            {
+              "name": "invoice_number",
+              "value": "={{ JSON.parse($json.choices[0].message.content).invoice_number }}"
+            },
+            {
+              "name": "date",
+              "value": "={{ JSON.parse($json.choices[0].message.content).date }}"
+            }
+          ],
+          "number": [
+            {
+              "name": "total",
+              "value": "={{ parseFloat(JSON.parse($json.choices[0].message.content).total_amount) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "i3-set-meta",
+      "name": "Format Parsed Invoice",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "application": "appInvoiceBase123",
+        "table": "Invoices",
+        "options": {}
+      },
+      "id": "i4-airtable",
+      "name": "Airtable: Log Invoice",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 1,
+      "position": [
+        820,
+        300
+      ],
+      "credentials": {
+        "airtableApi": {
+          "id": "airtable-creds-placeholder",
+          "name": "{{AIRTABLE_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.total }}",
+              "value2": 1000
+            }
+          ]
+        }
+      },
+      "id": "i5-threshold-if",
+      "name": "Check Threshold (> $1000)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "invoice-approvals",
+        "text": "=⚠️ *High-Value Invoice Pending Approval*\n*Vendor:* {{ $('Format Parsed Invoice').item.json.vendor }}\n*Amount:* ${{ $('Format Parsed Invoice').item.json.total }}\n*Invoice #:* {{ $('Format Parsed Invoice').item.json.invoice_number }}\n[Approve]({{ $execution.resumeUrl }}?status=approved) | [Reject]({{ $execution.resumeUrl }}?status=rejected)",
+        "attachments": []
+      },
+      "id": "i6-slack-approval",
+      "name": "Send Slack Approval Request",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        180
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-creds-placeholder",
+          "name": "{{SLACK_WEBHOOK_URL}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "i7-wait-approval",
+      "name": "Wait for Approval Callback",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.query.status }}",
+              "value2": "approved"
+            }
+          ]
+        }
+      },
+      "id": "i8-check-status",
+      "name": "Check Callback Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.xero.com/api.xro/2.0/Invoices",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "oAuth2",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "Contact.Name",
+              "value": "={{ $('Format Parsed Invoice').item.json.vendor }}"
+            },
+            {
+              "name": "Type",
+              "value": "ACCPAY"
+            },
+            {
+              "name": "InvoiceNumber",
+              "value": "={{ $('Format Parsed Invoice').item.json.invoice_number }}"
+            },
+            {
+              "name": "Date",
+              "value": "={{ $('Format Parsed Invoice').item.json.date }}"
+            },
+            {
+              "name": "LineAmountTypes",
+              "value": "Exclusive"
+            },
+            {
+              "name": "LineItems[0].Description",
+              "value": "AI-OCR Synced Invoice"
+            },
+            {
+              "name": "LineItems[0].UnitAmount",
+              "value": "={{ $('Format Parsed Invoice').item.json.total }}"
+            },
+            {
+              "name": "LineItems[0].Quantity",
+              "value": "1"
+            },
+            {
+              "name": "Status",
+              "value": "=APPROVED"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "i9-post-erp",
+      "name": "Xero ERP API Ingestion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        2050,
+        300
+      ],
+      "credentials": {
+        "oAuth2": {
+          "id": "xero-creds-placeholder",
+          "name": "Xero Accounting API OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "i-error",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        150,
+        550
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "monitoring-alerts",
+        "text": "=🚨 *n8n Failure Alert: AI-OCR Invoice Processing*\n*Workflow:* {{ $workflow.name }}\n*Error Node:* {{ $json.execution.error.node.name }}\n*Error Message:* {{ $json.execution.error.message }}\n*Source Email:* {{ $('Email Invoice Watcher').item.json.from.text || 'UNKNOWN' }}",
+        "attachments": []
+      },
+      "id": "i-slack-alert",
+      "name": "Slack Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        380,
+        550
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-creds-placeholder",
+          "name": "{{SLACK_WEBHOOK_URL}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### SECTION 1: INGEST & OCR\nIMAP filters incoming unread invoice attachments. Base64 logs are sent to OpenAI Vision model.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-ocr-sticky",
+      "name": "AI OCR Ingestion Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### SECTION 2: APPROVAL LOOP\nAmounts exceeding $1,000 hold execution for manual Slack confirmation before API posting.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-approval-sticky",
+      "name": "Approval Loop Sticky",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1250,
+        40
+      ]
+    }
+  ],
+  "connections": {
+    "Email Invoice Watcher": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Vision AI-OCR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Vision AI-OCR": {
+      "main": [
+        [
+          {
+            "node": "Format Parsed Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Parsed Invoice": {
+      "main": [
+        [
+          {
+            "node": "Airtable: Log Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: Log Invoice": {
+      "main": [
+        [
+          {
+            "node": "Check Threshold (> $1000)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Threshold (> $1000)": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Approval Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Xero ERP API Ingestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Slack Approval Request": {
+      "main": [
+        [
+          {
+            "node": "Wait for Approval Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Approval Callback": {
+      "main": [
+        [
+          {
+            "node": "Check Callback Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Callback Status": {
+      "main": [
+        [
+          {
+            "node": "Xero ERP API Ingestion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 3600
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {}
+}

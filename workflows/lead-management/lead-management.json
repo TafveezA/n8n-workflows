@@ -1,0 +1,404 @@
+{
+  "name": "Lead Management & Regional CRM Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-ingest",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "l1-webhook",
+      "name": "Lead Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        150,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "email",
+              "value": "={{ $json.body.email }}"
+            },
+            {
+              "name": "first_name",
+              "value": "={{ $json.body.first_name }}"
+            },
+            {
+              "name": "last_name",
+              "value": "={{ $json.body.last_name }}"
+            },
+            {
+              "name": "region",
+              "value": "={{ $json.body.region.toUpperCase().trim() }}"
+            },
+            {
+              "name": "source",
+              "value": "={{ $json.body.source || 'Website Form' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "l2-set-lead",
+      "name": "Format Webhook Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        380,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://person.clearbit.com/v2/combined/find?email={{ $json.email }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "l3-clearbit",
+      "name": "Clearbit Data Enrichment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "clearbit-creds-placeholder",
+          "name": "{{CLEARBIT_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "let score = 10; // Base score\n\nconst companySize = items[0].json.company?.metrics?.employees || 0;\nconst title = items[0].json.person?.employment?.title || '';\nconst source = $('Format Webhook Payload').item.json.source;\n\n// Scoring calculations\nif (companySize > 500) {\n  score += 50;\n} else if (companySize > 100) {\n  score += 30;\n}\n\nif (/director|vp|c-level|head|founder/i.test(title)) {\n  score += 30;\n} else if (/manager/i.test(title)) {\n  score += 15;\n}\n\nif (source === 'Partner Referral') {\n  score += 20;\n}\n\nitems[0].json.score = score;\nitems[0].json.company_size = companySize;\nitems[0].json.job_title = title;\nreturn items;"
+      },
+      "id": "l4-scoring-code",
+      "name": "Calculate Lead Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $('Format Webhook Payload').item.json.region }}",
+              "value2": "US"
+            }
+          ]
+        }
+      },
+      "id": "l5-region-if",
+      "name": "Region Check (US?)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://yourinstance.my.salesforce.com/services/data/v58.0/sobjects/Lead",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "oAuth2",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "FirstName",
+              "value": "={{ $('Format Webhook Payload').item.json.first_name }}"
+            },
+            {
+              "name": "LastName",
+              "value": "={{ $('Format Webhook Payload').item.json.last_name }}"
+            },
+            {
+              "name": "Email",
+              "value": "={{ $('Format Webhook Payload').item.json.email }}"
+            },
+            {
+              "name": "Company",
+              "value": "={{ $json.company?.name || 'Unknown' }}"
+            },
+            {
+              "name": "LeadSource",
+              "value": "={{ $('Format Webhook Payload').item.json.source }}"
+            },
+            {
+              "name": "Lead_Score__c",
+              "value": "={{ $json.score }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "l6-salesforce",
+      "name": "Salesforce: Create Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1280,
+        180
+      ],
+      "credentials": {
+        "oAuth2": {
+          "id": "sf-creds-placeholder",
+          "name": "Salesforce OAuth Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotDeveloperApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "properties.email",
+              "value": "={{ $('Format Webhook Payload').item.json.email }}"
+            },
+            {
+              "name": "properties.firstname",
+              "value": "={{ $('Format Webhook Payload').item.json.first_name }}"
+            },
+            {
+              "name": "properties.lastname",
+              "value": "={{ $('Format Webhook Payload').item.json.last_name }}"
+            },
+            {
+              "name": "properties.lead_score",
+              "value": "={{ $json.score }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "l7-hubspot",
+      "name": "HubSpot: Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1280,
+        420
+      ],
+      "credentials": {
+        "hubspotDeveloperApi": {
+          "id": "hubspot-creds-placeholder",
+          "name": "{{HUBSPOT_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.sendgrid.com/v3/mail/send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"personalizations\": [\n    {\n      \"to\": [\n        {\n          \"email\": \"{{ $('Format Webhook Payload').item.json.email }}\"\n        }\n      ],\n      \"subject\": \"Welcome to our platform!\"\n    }\n  ],\n  \"from\": {\n    \"email\": \"welcome@yourcompany.com\"\n  },\n  \"content\": [\n    {\n      \"type\": \"text/plain\",\n      \"value\": \"Hi {{ $('Format Webhook Payload').item.json.first_name }}, thanks for checking us out!\"\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "l8-sendgrid",
+      "name": "Sendgrid: Send Welcome Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1560,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "sendgrid-creds-placeholder",
+          "name": "{{SENDGRID_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "l-error",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        150,
+        550
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "monitoring-alerts",
+        "text": "=🚨 *n8n Failure Alert: Lead Ingestion Pipeline*\n*Workflow:* {{ $workflow.name }}\n*Error Node:* {{ $json.execution.error.node.name }}\n*Error Message:* {{ $json.execution.error.message }}\n*Target Lead Email:* {{ $('Format Webhook Payload').item.json.email || 'UNKNOWN' }}",
+        "attachments": []
+      },
+      "id": "l-slack-alert",
+      "name": "Slack Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        380,
+        550
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-creds-placeholder",
+          "name": "{{SLACK_WEBHOOK_URL}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### DATA ENRICHMENT\nQueries Clearbit combined API dynamically with incoming email address to extract employee count and title properties.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-enrich-sticky",
+      "name": "Data Enrichment Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        570,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### SCORING ENGINE\nCode node computes lead scores based on profile size and corporate title before committing CRM tasks.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-score-sticky",
+      "name": "Scoring Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        800,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Lead Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Format Webhook Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Webhook Payload": {
+      "main": [
+        [
+          {
+            "node": "Clearbit Data Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clearbit Data Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Calculate Lead Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Lead Score": {
+      "main": [
+        [
+          {
+            "node": "Region Check (US?)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Region Check (US?)": {
+      "main": [
+        [
+          {
+            "node": "Salesforce: Create Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HubSpot: Upsert Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salesforce: Create Lead": {
+      "main": [
+        [
+          {
+            "node": "Sendgrid: Send Welcome Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: Upsert Contact": {
+      "main": [
+        [
+          {
+            "node": "Sendgrid: Send Welcome Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 300
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {}
+}

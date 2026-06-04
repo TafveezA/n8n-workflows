@@ -1,0 +1,421 @@
+{
+  "name": "Voice Agent Call Handling & CRM Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi-call-ended",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "18f9db6b-d36c-48c6-8c4d-cf2152864380",
+      "name": "VAPI Webhook Ingest",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "caller_number",
+              "value": "={{ $json.body.message.call.customer.number }}"
+            },
+            {
+              "name": "transcript_summary",
+              "value": "={{ $json.body.message.call.analysis.summary }}"
+            },
+            {
+              "name": "disposition",
+              "value": "={{ $json.body.message.call.analysis.disposition }}"
+            }
+          ],
+          "number": [
+            {
+              "name": "call_duration",
+              "value": "={{ parseFloat($json.body.message.call.duration) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2708b7ee-dc5a-493b-bb2a-fa0e03e5c94e",
+      "name": "Extract Call Meta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.disposition }}",
+              "value2": "interested"
+            }
+          ]
+        }
+      },
+      "id": "e229bf23-868d-4cb4-93a0-711756ad2914",
+      "name": "Check Call Outcome",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "goHighLevelApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "phone",
+              "value": "={{ $json.caller_number }}"
+            },
+            {
+              "name": "tags",
+              "value": "[\"Vapi Lead\"]"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e81e1898-75c1-4bf6-9fe6-b33dfd2a58b2",
+      "name": "GHL: Create Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        940,
+        180
+      ],
+      "credentials": {
+        "goHighLevelApi": {
+          "id": "ghl-creds-placeholder",
+          "name": "{{GHL_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/opportunities/",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "goHighLevelApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "pipelineId",
+              "value": "ghl_pipeline_main_123"
+            },
+            {
+              "name": "stageId",
+              "value": "ghl_stage_new_lead_456"
+            },
+            {
+              "name": "contactId",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "name",
+              "value": "Call Lead - {{ $json.phone }}"
+            },
+            {
+              "name": "status",
+              "value": "OPEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b3e34b12-9c12-40f4-a82f-2d4e7f3c4db5",
+      "name": "GHL: Add to Pipeline",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1180,
+        180
+      ],
+      "credentials": {
+        "goHighLevelApi": {
+          "id": "ghl-creds-placeholder",
+          "name": "{{GHL_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "goHighLevelApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "phone",
+              "value": "={{ $json.caller_number }}"
+            },
+            {
+              "name": "dnd",
+              "value": "true"
+            },
+            {
+              "name": "tags",
+              "value": "[\"Cold Call - Uninterested\"]"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c1f7b9c9-95e2-411a-85d0-e14b537f8e81",
+      "name": "GHL: Update Status (DND)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        940,
+        420
+      ],
+      "credentials": {
+        "goHighLevelApi": {
+          "id": "ghl-creds-placeholder",
+          "name": "{{GHL_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "application": "appAirtableBase123",
+        "table": "CallLogs",
+        "options": {}
+      },
+      "id": "a98a6358-1f1f-49ff-81ba-77ab366cf8d4",
+      "name": "Log to Airtable",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 1,
+      "position": [
+        1460,
+        300
+      ],
+      "credentials": {
+        "airtableApi": {
+          "id": "airtable-creds-placeholder",
+          "name": "{{AIRTABLE_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "93699c27-7cf8-4de3-92df-424a520bfd8d",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        250,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "monitoring-alerts",
+        "text": "=🚨 *n8n Failure Alert: Voice Agent Sync*\n*Workflow:* {{ $workflow.name }}\n*Error Node:* {{ $json.execution.error.node.name }}\n*Error Message:* {{ $json.execution.error.message }}\n*Execution ID:* {{ $execution.id }}",
+        "attachments": []
+      },
+      "id": "ec82b143-bf80-48e0-bbcf-f1cc23f2de33",
+      "name": "Slack Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        480,
+        600
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-creds-placeholder",
+          "name": "{{SLACK_WEBHOOK_URL}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### SECTION 1: INGEST\nReceives Webhook payload from VAPI/Retell on call completion.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s1-sticky",
+      "name": "Sticky Note Ingest",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        210,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### SECTION 2: ROUTE\nSplits logic based on VAPI voice analysis disposition tag.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s2-sticky",
+      "name": "Sticky Note Route",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        660,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### SECTION 3: ERROR HANDLING\nCaptures failure at any step and triggers notifications.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s3-sticky",
+      "name": "Sticky Note Error",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        210,
+        500
+      ]
+    }
+  ],
+  "connections": {
+    "VAPI Webhook Ingest": {
+      "main": [
+        [
+          {
+            "node": "Extract Call Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Call Meta": {
+      "main": [
+        [
+          {
+            "node": "Check Call Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Call Outcome": {
+      "main": [
+        [
+          {
+            "node": "GHL: Create Contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL: Update Status (DND)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Create Contact": {
+      "main": [
+        [
+          {
+            "node": "GHL: Add to Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Add to Pipeline": {
+      "main": [
+        [
+          {
+            "node": "Log to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: Update Status (DND)": {
+      "main": [
+        [
+          {
+            "node": "Log to Airtable",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 300
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {}
+}

@@ -1,0 +1,550 @@
+{
+  "name": "WhatsApp CRM Automation & Intent Routing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-inbound",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "w1-webhook",
+      "name": "WhatsApp Inbound Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        150,
+        350
+      ]
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            {
+              "name": "client_id",
+              "value": "={{ $json.body.client_id }}"
+            },
+            {
+              "name": "sender_phone",
+              "value": "={{ $json.body.entry[0].changes[0].value.messages[0].from }}"
+            },
+            {
+              "name": "message_text",
+              "value": "={{ $json.body.entry[0].changes[0].value.messages[0].text.body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w2-set-tenant",
+      "name": "Isolate Tenant & Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        380,
+        350
+      ]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "messages": {
+          "messageValues": [
+            {
+              "role": "system",
+              "content": "You are a lead classifier. Analyze the WhatsApp message text and categorize it into exactly one of three categories: 'interested', 'support', or 'unsubscribe'. Respond with only the class word."
+            },
+            {
+              "role": "user",
+              "content": "=Message to analyze: {{ $json.message_text }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "w3-openai",
+      "name": "OpenAI Intent Classifier",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        600,
+        350
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-creds-placeholder",
+          "name": "{{OPENAI_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "rules": [
+            {
+              "value1": "={{ $json.message.content.toLowerCase().trim() }}",
+              "value2": "interested"
+            },
+            {
+              "value1": "={{ $json.message.content.toLowerCase().trim() }}",
+              "value2": "support",
+              "operation": "equal"
+            },
+            {
+              "value1": "={{ $json.message.content.toLowerCase().trim() }}",
+              "value2": "unsubscribe",
+              "operation": "equal"
+            }
+          ]
+        },
+        "fallbackOutput": 1
+      },
+      "id": "w4-switch",
+      "name": "Intent Switch Router",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [
+        820,
+        350
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/deals",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotDeveloperApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "properties.dealname",
+              "value": "=WhatsApp Lead Deal - {{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "properties.dealstage",
+              "value": "appointmentscheduled"
+            },
+            {
+              "name": "properties.tenant_client_id",
+              "value": "=Tenant ID: {{ $('Isolate Tenant & Payload').item.json.client_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w5-hubspot-deal",
+      "name": "HubSpot: Create Deal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1060,
+        180
+      ],
+      "credentials": {
+        "hubspotDeveloperApi": {
+          "id": "hubspot-creds-placeholder",
+          "name": "{{HUBSPOT_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v17.0/whatsapp_phone_num_id_123/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "messaging_product",
+              "value": "whatsapp"
+            },
+            {
+              "name": "to",
+              "value": "=::whatsapp::{{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "type",
+              "value": "template"
+            },
+            {
+              "name": "template.name",
+              "value": "interested_followup"
+            },
+            {
+              "name": "template.language.code",
+              "value": "en_US"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w6-whatsapp-reply-interested",
+      "name": "WhatsApp: Send Offer Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1300,
+        180
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wa-header-placeholder",
+          "name": "{{WHATSAPP_API_TOKEN}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/tickets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotDeveloperApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "properties.subject",
+              "value": "=WhatsApp Support Request - {{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "properties.content",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.message_text }}"
+            },
+            {
+              "name": "properties.tenant_client_id",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.client_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w7-hubspot-ticket",
+      "name": "HubSpot: Create Ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1060,
+        350
+      ],
+      "credentials": {
+        "hubspotDeveloperApi": {
+          "id": "hubspot-creds-placeholder",
+          "name": "{{HUBSPOT_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v17.0/whatsapp_phone_num_id_123/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "messaging_product",
+              "value": "whatsapp"
+            },
+            {
+              "name": "to",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "type",
+              "value": "template"
+            },
+            {
+              "name": "template.name",
+              "value": "support_received"
+            },
+            {
+              "name": "template.language.code",
+              "value": "en_US"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w8-whatsapp-reply-support",
+      "name": "WhatsApp: Send Ticket Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1300,
+        350
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wa-header-placeholder",
+          "name": "{{WHATSAPP_API_TOKEN}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/gdpr-delete",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotDeveloperApi",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "phone",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "properties.unsubscribe_client_id",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.client_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w9-hubspot-optout",
+      "name": "HubSpot: Tag Unsubscribed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1060,
+        520
+      ],
+      "credentials": {
+        "hubspotDeveloperApi": {
+          "id": "hubspot-creds-placeholder",
+          "name": "{{HUBSPOT_API_KEY}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v17.0/whatsapp_phone_num_id_123/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "messaging_product",
+              "value": "whatsapp"
+            },
+            {
+              "name": "to",
+              "value": "={{ $('Isolate Tenant & Payload').item.json.sender_phone }}"
+            },
+            {
+              "name": "type",
+              "value": "template"
+            },
+            {
+              "name": "template.name",
+              "value": "unsubscribe_confirm"
+            },
+            {
+              "name": "template.language.code",
+              "value": "en_US"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "w10-whatsapp-reply-optout",
+      "name": "WhatsApp: Send Opt-Out Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1300,
+        520
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "wa-header-placeholder",
+          "name": "{{WHATSAPP_API_TOKEN}}"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "w-error",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        150,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "monitoring-alerts",
+        "text": "=🚨 *n8n Failure Alert: WhatsApp CRM Routing*\n*Workflow:* {{ $workflow.name }}\n*Error Node:* {{ $json.execution.error.node.name }}\n*Error Message:* {{ $json.execution.error.message }}\n*Tenant Client ID:* {{ $('Isolate Tenant & Payload').item.json.client_id || 'UNKNOWN' }}",
+        "attachments": []
+      },
+      "id": "w-slack-alert",
+      "name": "Slack Error Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        380,
+        700
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-creds-placeholder",
+          "name": "{{SLACK_WEBHOOK_URL}}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "### TENANT ISOLATION\nExtracts `client_id` dynamically from webhook body. All subsequent API tasks append client_id context.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-tenant-sticky",
+      "name": "Tenant Isolation Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        350,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### INTENT ROUTER\nUses OpenAI Chat node with zero-temperature classification to route into dedicated branches.",
+        "height": 180,
+        "width": 170
+      },
+      "id": "s-router-sticky",
+      "name": "Classifier Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        790,
+        150
+      ]
+    }
+  ],
+  "connections": {
+    "WhatsApp Inbound Webhook": {
+      "main": [
+        [
+          {
+            "node": "Isolate Tenant & Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Isolate Tenant & Payload": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Intent Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Intent Classifier": {
+      "main": [
+        [
+          {
+            "node": "Intent Switch Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intent Switch Router": {
+      "main": [
+        [
+          {
+            "node": "HubSpot: Create Deal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HubSpot: Create Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HubSpot: Tag Unsubscribed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: Create Deal": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp: Send Offer Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: Create Ticket": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp: Send Ticket Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot: Tag Unsubscribed": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp: Send Opt-Out Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Slack Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionTimeout": 300
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "pinData": {}
+}
